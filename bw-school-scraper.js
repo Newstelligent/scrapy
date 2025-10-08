@@ -4,9 +4,13 @@
  * Compatible with n8n and Make.com
  */
 
+// Load environment variables from .env file
+require('dotenv').config();
+
 const puppeteer = require('puppeteer');
 const fs = require('fs').promises;
 const path = require('path');
+const OpenAI = require('openai');
 
 class BWSchoolScraper {
     constructor(options = {}) {
@@ -17,11 +21,24 @@ class BWSchoolScraper {
             timeout: options.timeout || 30000,
             waitBetweenClicks: options.waitBetweenClicks || 1500,
             outputDir: options.outputDir || './output',
+            useAI: options.useAI !== undefined ? options.useAI : true,
+            openaiApiKey: options.openaiApiKey || process.env.OPENAI_API_KEY,
             ...options
         };
         
         this.schools = [];
         this.errors = [];
+        
+        // Initialize OpenAI if API key is provided and AI is enabled
+        if (this.config.useAI && this.config.openaiApiKey) {
+            this.openai = new OpenAI({
+                apiKey: this.config.openaiApiKey
+            });
+            console.log('🤖 AI-powered data parsing enabled');
+        } else if (this.config.useAI) {
+            console.log('⚠️  AI parsing enabled but no API key provided. Set OPENAI_API_KEY environment variable.');
+            this.config.useAI = false;
+        }
     }
 
     /**
@@ -491,8 +508,8 @@ class BWSchoolScraper {
      * Extract school data from detail view (helper method)
      */
     async extractSchoolData(page) {
-        return await page.evaluate(() => {
-            // Possible selectors for detail container
+        // First get raw text from the detail view
+        const rawData = await page.evaluate(() => {
             const detailSelectors = [
                 '.detail',
                 '.popup',
@@ -511,7 +528,52 @@ class BWSchoolScraper {
 
             if (!detail) return null;
 
-            // Helper functions
+            return {
+                rawText: detail.textContent.trim(),
+                rawHtml: detail.innerHTML
+            };
+        });
+
+        if (!rawData || !rawData.rawText) {
+            return null;
+        }
+
+        // If AI is enabled, use it to parse the data
+        if (this.config.useAI && this.openai) {
+            console.log('   🤖 Using AI to parse data...');
+            try {
+                const parsed = await this.parseWithAI(rawData.rawText);
+                return {
+                    ...parsed,
+                    rawText: rawData.rawText,
+                    aiParsed: true
+                };
+            } catch (error) {
+                console.log(`   ⚠️  AI parsing failed: ${error.message}, using basic extraction`);
+                // Fall through to basic extraction
+            }
+        }
+
+        // Fallback: Basic extraction if AI is not available or fails
+        return await page.evaluate(() => {
+            const detailSelectors = [
+                '.detail',
+                '.popup',
+                '.info-window',
+                '.leaflet-popup-content',
+                '.school-detail',
+                '[class*="detail"]',
+                '[class*="popup"]'
+            ];
+
+            let detail = null;
+            for (const selector of detailSelectors) {
+                detail = document.querySelector(selector);
+                if (detail) break;
+            }
+
+            if (!detail) return null;
+
             const getText = (selectors) => {
                 if (!Array.isArray(selectors)) selectors = [selectors];
                 for (const selector of selectors) {
@@ -530,7 +592,6 @@ class BWSchoolScraper {
                 return null;
             };
 
-            // Extract all possible data
             return {
                 name: getText([
                     'h1', 'h2', 'h3',
@@ -573,9 +634,46 @@ class BWSchoolScraper {
                     '[class*="principal"]', '[class*="direktor"]', '[class*="schulleitung"]'
                 ]),
                 rawText: detail.textContent,
-                rawHtml: detail.innerHTML
+                aiParsed: false
             };
         });
+    }
+
+    /**
+     * Parse raw school data using OpenAI GPT-5 nano (fastest, cheapest GPT-5 model)
+     */
+    async parseWithAI(rawText) {
+        const completion = await this.openai.chat.completions.create({
+            model: "gpt-5-nano",
+            messages: [
+                {
+                    role: "system",
+                    content: `You are a data extraction expert. Extract structured school information from German school website data. Return ONLY valid JSON with these exact fields: name, address, street, city, postalCode, phone, fax, email, website, schoolType, principal, studentCount. If a field is not found, use null. Be precise and extract complete information.`
+                },
+                {
+                    role: "user",
+                    content: `Extract school information from this text:\n\n${rawText}`
+                }
+            ],
+            response_format: { type: "json_object" }
+        });
+
+        const parsed = JSON.parse(completion.choices[0].message.content);
+        
+        return {
+            name: parsed.name || null,
+            address: parsed.address || `${parsed.street || ''} ${parsed.postalCode || ''} ${parsed.city || ''}`.trim() || null,
+            street: parsed.street || null,
+            city: parsed.city || null,
+            postalCode: parsed.postalCode || null,
+            phone: parsed.phone || null,
+            fax: parsed.fax || null,
+            email: parsed.email || null,
+            website: parsed.website || null,
+            schoolType: parsed.schoolType || 'Gymnasium',
+            principal: parsed.principal || null,
+            studentCount: parsed.studentCount || null
+        };
     }
 
     /**

@@ -23,11 +23,15 @@ class BWSchoolScraper {
             outputDir: options.outputDir || './output',
             useAI: options.useAI !== undefined ? options.useAI : true,
             openaiApiKey: options.openaiApiKey || process.env.OPENAI_API_KEY,
+            parallelAI: options.parallelAI !== undefined ? options.parallelAI : true,
+            doubleCheckAI: options.doubleCheckAI !== undefined ? options.doubleCheckAI : true,
             ...options
         };
         
         this.schools = [];
+        this.rawDataQueue = [];
         this.errors = [];
+        this.aiWorkerActive = false;
         
         // Initialize OpenAI if API key is provided and AI is enabled
         if (this.config.useAI && this.config.openaiApiKey) {
@@ -35,6 +39,12 @@ class BWSchoolScraper {
                 apiKey: this.config.openaiApiKey
             });
             console.log('🤖 AI-powered data parsing enabled');
+            if (this.config.parallelAI) {
+                console.log('⚡ Parallel AI processing enabled - scraping will be faster!');
+            }
+            if (this.config.doubleCheckAI) {
+                console.log('🔍 AI double-check validation enabled (email emphasis)');
+            }
         } else if (this.config.useAI) {
             console.log('⚠️  AI parsing enabled but no API key provided. Set OPENAI_API_KEY environment variable.');
             this.config.useAI = false;
@@ -506,9 +516,10 @@ class BWSchoolScraper {
 
     /**
      * Extract school data from detail view (helper method)
+     * Now uses parallel processing if enabled
      */
     async extractSchoolData(page) {
-        // First get raw text from the detail view
+        // Get raw text from the detail view
         const rawData = await page.evaluate(() => {
             const detailSelectors = [
                 '.detail',
@@ -538,7 +549,34 @@ class BWSchoolScraper {
             return null;
         }
 
-        // If AI is enabled, use it to parse the data
+        // If parallel AI is enabled, just queue the data and return immediately
+        if (this.config.parallelAI && this.config.useAI && this.openai) {
+            console.log('   📦 Queuing for parallel AI processing...');
+            
+            // Add to queue for background processing
+            const queuedItem = {
+                rawText: rawData.rawText,
+                rawHtml: rawData.rawHtml,
+                status: 'queued',
+                queuedAt: new Date().toISOString()
+            };
+            
+            this.rawDataQueue.push(queuedItem);
+            
+            // Start AI worker if not already running
+            if (!this.aiWorkerActive) {
+                this.startAIWorker();
+            }
+            
+            // Return placeholder that will be filled by AI worker
+            return {
+                rawText: rawData.rawText,
+                status: 'ai_pending',
+                aiParsed: 'pending'
+            };
+        }
+        
+        // If parallel is disabled, use synchronous AI parsing
         if (this.config.useAI && this.openai) {
             console.log('   🤖 Using AI to parse data...');
             try {
@@ -550,28 +588,17 @@ class BWSchoolScraper {
                 };
             } catch (error) {
                 console.log(`   ⚠️  AI parsing failed: ${error.message}, using basic extraction`);
-                // Fall through to basic extraction
             }
         }
 
-        // Fallback: Basic extraction if AI is not available or fails
+        // Fallback: Basic extraction
         return await page.evaluate(() => {
-            const detailSelectors = [
-                '.detail',
-                '.popup',
-                '.info-window',
-                '.leaflet-popup-content',
-                '.school-detail',
-                '[class*="detail"]',
-                '[class*="popup"]'
-            ];
-
+            const detailSelectors = ['.detail', '.popup', '.leaflet-popup-content'];
             let detail = null;
             for (const selector of detailSelectors) {
                 detail = document.querySelector(selector);
                 if (detail) break;
             }
-
             if (!detail) return null;
 
             const getText = (selectors) => {
@@ -583,60 +610,93 @@ class BWSchoolScraper {
                 return null;
             };
 
-            const getAttr = (selectors, attr) => {
-                if (!Array.isArray(selectors)) selectors = [selectors];
-                for (const selector of selectors) {
-                    const elem = detail.querySelector(selector);
-                    if (elem) return elem.getAttribute(attr);
-                }
-                return null;
-            };
-
             return {
-                name: getText([
-                    'h1', 'h2', 'h3',
-                    '.name', '.school-name', '.title',
-                    '[class*="name"]', '[class*="title"]'
-                ]),
-                address: getText([
-                    '.address', '.street',
-                    '[class*="address"]', '[class*="street"]'
-                ]),
-                city: getText([
-                    '.city', '.ort',
-                    '[class*="city"]', '[class*="ort"]'
-                ]),
-                postalCode: getText([
-                    '.postal', '.plz', '.zip',
-                    '[class*="postal"]', '[class*="plz"]'
-                ]),
-                phone: getText([
-                    'a[href^="tel:"]', '.phone', '.telefon',
-                    '[class*="phone"]', '[class*="telefon"]'
-                ]),
-                fax: getText([
-                    '.fax', '[class*="fax"]'
-                ]),
-                email: getText([
-                    'a[href^="mailto:"]', '.email', '.mail',
-                    '[class*="email"]', '[class*="mail"]'
-                ]),
-                website: getAttr([
-                    'a[href^="http"]', '.website', '.www',
-                    '[class*="website"]', '[class*="www"]'
-                ], 'href'),
-                schoolType: getText([
-                    '.type', '.schulart', '.school-type',
-                    '[class*="type"]', '[class*="schulart"]'
-                ]),
-                principal: getText([
-                    '.principal', '.direktor', '.schulleitung',
-                    '[class*="principal"]', '[class*="direktor"]', '[class*="schulleitung"]'
-                ]),
                 rawText: detail.textContent,
                 aiParsed: false
             };
         });
+    }
+
+    /**
+     * Start background AI worker for parallel processing
+     * Now includes batch email validation (10 at a time)
+     */
+    startAIWorker() {
+        this.aiWorkerActive = true;
+        console.log('\n⚡ Starting parallel AI worker...\n');
+        
+        // Process queue in background
+        (async () => {
+            const parsedSchools = [];
+            
+            // First pass: Parse all schools individually
+            while (this.rawDataQueue.length > 0 || this.schools.some(s => s.status === 'ai_pending')) {
+                const item = this.rawDataQueue.shift();
+                if (!item) {
+                    await this.delay(500);
+                    continue;
+                }
+                
+                try {
+                    // AI Parse (First Pass)
+                    const parsed = await this.parseWithAI(item.rawText);
+                    
+                    // Find corresponding school entry and update it
+                    const school = this.schools.find(s => s.rawText === item.rawText);
+                    if (school) {
+                        Object.assign(school, parsed);
+                        school.aiParsed = true;
+                        school.status = 'ai_parsed';
+                        
+                        console.log(`   🤖 AI parsed: ${parsed.name || 'School'}`);
+                        
+                        // Add to batch for email validation
+                        if (this.config.doubleCheckAI) {
+                            parsedSchools.push({ school, rawText: item.rawText });
+                        }
+                    }
+                } catch (error) {
+                    console.log(`   ❌ AI worker error: ${error.message}`);
+                }
+            }
+            
+            // Second pass: Batch email validation (10 at a time)
+            if (this.config.doubleCheckAI && parsedSchools.length > 0) {
+                console.log(`\n📧 Starting batch email validation (${parsedSchools.length} schools)...\n`);
+                
+                const batchSize = 10;
+                for (let i = 0; i < parsedSchools.length; i += batchSize) {
+                    const batch = parsedSchools.slice(i, i + batchSize);
+                    console.log(`   🔍 Validating emails for batch ${Math.floor(i / batchSize) + 1} (${batch.length} schools)...`);
+                    
+                    try {
+                        const validations = await this.batchValidateEmails(batch);
+                        
+                        // Apply validations to each school
+                        batch.forEach((item, idx) => {
+                            const validation = validations[idx];
+                            item.school.validation = validation;
+                            item.school.aiValidated = true;
+                            
+                            // Show validation results in terminal
+                            const emailStatus = validation.emailValidation.isValid ? '✅' : '⚠️';
+                            console.log(`      ${emailStatus} ${item.school.name || 'School'}: ${validation.emailValidation.status}`);
+                            
+                            if (validation.correctionsMade) {
+                                console.log(`         Corrected: "${validation.corrections[0].oldValue}" → "${validation.corrections[0].newValue}"`);
+                            }
+                        });
+                    } catch (error) {
+                        console.log(`   ❌ Batch validation error: ${error.message}`);
+                    }
+                }
+                
+                console.log(`\n✅ Email validation complete for all ${parsedSchools.length} schools\n`);
+            }
+            
+            this.aiWorkerActive = false;
+            console.log('⚡ AI worker finished processing all schools\n');
+        })();
     }
 
     /**
@@ -674,6 +734,81 @@ class BWSchoolScraper {
             principal: parsed.principal || null,
             studentCount: parsed.studentCount || null
         };
+    }
+
+    /**
+     * Batch validate emails (10 at a time) - MUCH faster than individual validation
+     */
+    async batchValidateEmails(batch) {
+        // Prepare batch data for AI
+        const emailData = batch.map((item, idx) => ({
+            index: idx,
+            schoolName: item.school.name,
+            extractedEmail: item.school.email || 'null',
+            rawText: item.rawText.substring(0, 500) // First 500 chars should contain email
+        }));
+
+        const completion = await this.openai.chat.completions.create({
+            model: "gpt-5-nano",
+            messages: [
+                {
+                    role: "system",
+                    content: `You are an EMAIL VALIDATION expert. Validate emails for multiple schools in ONE response.
+
+For each school, verify ONLY the email address against the raw text. DO NOT modify any other fields.
+
+Return JSON with array "validations" containing one object per school:
+{
+  "validations": [
+    {
+      "index": 0,
+      "emailValidation": {
+        "isValid": boolean,
+        "status": string,
+        "correctedEmail": string or null
+      }
+    },
+    ...
+  ]
+}
+
+For each email: if correct return isValid: true and correctedEmail: null. If incorrect, provide correctedEmail.`
+                },
+                {
+                    role: "user",
+                    content: `Validate these ${emailData.length} school emails:
+
+${emailData.map((item, idx) => `
+School ${idx + 1}: ${item.schoolName}
+EXTRACTED EMAIL: ${item.extractedEmail}
+RAW TEXT: ${item.rawText}
+---`).join('\n')}
+
+Return validation results for ALL ${emailData.length} schools in the "validations" array.`
+                }
+            ],
+            response_format: { type: "json_object" }
+        });
+
+        const result = JSON.parse(completion.choices[0].message.content);
+        
+        // Process each validation result
+        return batch.map((item, idx) => {
+            const validation = result.validations && result.validations[idx] ? result.validations[idx] : { emailValidation: { isValid: true, status: 'No validation data' } };
+            
+            // Apply email correction if found
+            if (validation.emailValidation && validation.emailValidation.correctedEmail) {
+                item.school.email = validation.emailValidation.correctedEmail;
+            }
+            
+            return {
+                correctionsMade: validation.emailValidation && validation.emailValidation.correctedEmail ? 1 : 0,
+                corrections: validation.emailValidation && validation.emailValidation.correctedEmail ? 
+                    [{ field: 'email', issue: 'Email corrected', oldValue: item.school.email, newValue: validation.emailValidation.correctedEmail }] : [],
+                emailValidation: validation.emailValidation || { isValid: true, status: 'No email found' },
+                timestamp: new Date().toISOString()
+            };
+        });
     }
 
     /**
@@ -812,6 +947,14 @@ class BWSchoolScraper {
     async saveResults() {
         console.log('\n💾 Saving results...');
         
+        // Wait for AI worker to finish if it's still processing
+        if (this.aiWorkerActive) {
+            console.log('⏳ Waiting for AI worker to finish processing...');
+            while (this.aiWorkerActive) {
+                await this.delay(500);
+            }
+        }
+        
         // Verification: Check for duplicates and order consistency
         console.log('\n🔍 Verifying data integrity...');
         
@@ -868,6 +1011,71 @@ class BWSchoolScraper {
             } else {
                 console.log(`   ✅ No gaps in sequence - continuous from 1 to ${positions.length}`);
             }
+        }
+        
+        // AI Validation Summary (if double-check was enabled)
+        if (this.config.doubleCheckAI) {
+            console.log('\n📊 AI Validation Summary:');
+            console.log('='.repeat(70));
+            
+            let totalCorrections = 0;
+            let emailIssues = 0;
+            let emailsValid = 0;
+            const correctionsByField = {};
+            
+            this.schools.forEach((school, idx) => {
+                if (school.validation) {
+                    const val = school.validation;
+                    
+                    if (val.correctionsMade > 0) {
+                        totalCorrections += val.correctionsMade;
+                        console.log(`\n${idx + 1}. ${school.name || 'School ' + (idx + 1)}`);
+                        console.log(`   🔍 Corrections made: ${val.correctionsMade}`);
+                        
+                        val.corrections.forEach(corr => {
+                            console.log(`      - ${corr.field}: ${corr.issue}`);
+                            console.log(`        Old: "${corr.oldValue}"`);
+                            console.log(`        New: "${corr.newValue}"`);
+                            
+                            correctionsByField[corr.field] = (correctionsByField[corr.field] || 0) + 1;
+                        });
+                    }
+                    
+                    if (val.emailValidation) {
+                        const email = val.emailValidation;
+                        const status = email.isValid ? '✅' : '⚠️';
+                        
+                        if (!email.isValid) {
+                            emailIssues++;
+                            if (!val.correctionsMade) {
+                                console.log(`\n${idx + 1}. ${school.name || 'School ' + (idx + 1)}`);
+                            }
+                            console.log(`   ${status} Email: ${email.status}`);
+                            if (email.correctedEmail) {
+                                console.log(`      Corrected to: ${email.correctedEmail}`);
+                            }
+                        } else {
+                            emailsValid++;
+                        }
+                    }
+                }
+            });
+            
+            console.log('\n' + '='.repeat(70));
+            console.log('📈 Validation Statistics:');
+            console.log(`   Total schools validated: ${this.schools.filter(s => s.aiValidated).length}`);
+            console.log(`   Total corrections made: ${totalCorrections}`);
+            console.log(`   Email validation:`);
+            console.log(`      ✅ Valid: ${emailsValid}`);
+            console.log(`      ⚠️  Issues found: ${emailIssues}`);
+            
+            if (Object.keys(correctionsByField).length > 0) {
+                console.log(`\n   Corrections by field:`);
+                Object.entries(correctionsByField).forEach(([field, count]) => {
+                    console.log(`      - ${field}: ${count} correction(s)`);
+                });
+            }
+            console.log('='.repeat(70));
         }
 
         // Create output directory
@@ -973,7 +1181,7 @@ async function main() {
     console.log('='.repeat(70));
 
     const scraper = new BWSchoolScraper({
-        maxSchools: 30,      // Set to null for ALL schools (testing with 30 to verify scrolling)
+        maxSchools: 5,       // Set to null for ALL schools (testing with 5 for quick verification)
         headless: false,     // Set to true to run in background (can be minimized, doesn't need to be focused)
         outputDir: './output'
     });

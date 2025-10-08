@@ -1,0 +1,38 @@
+[
+  {
+    "index": 1,
+    "error": "Attempted to use detached Frame '5B495774E5C565C7305AC8FF2C04ED6B'."
+  },
+  {
+    "index": 2,
+    "error": "Protocol error (DOM.describeNode): Session closed. Most likely the page has been closed."
+  },
+  {
+    "index": 3,
+    "error": "Protocol error (DOM.describeNode): Session closed. Most likely the page has been closed."
+  },
+  {
+    "index": 4,
+    "error": "Protocol error (DOM.describeNode): Session closed. Most likely the page has been closed."
+  },
+  {
+    "index": 5,
+    "error": "Protocol error (DOM.describeNode): Session closed. Most likely the page has been closed."
+  },
+  {
+    "index": 6,
+    "error": "Protocol error (DOM.describeNode): Session closed. Most likely the page has been closed."
+  },
+  {
+    "index": 7,
+    "error": "Protocol error (DOM.describeNode): Session closed. Most likely the page has been closed."
+  },
+  {
+    "index": 8,
+    "error": "Protocol error (DOM.describeNode): Session closed. Most likely the page has been closed."
+  },
+  {
+    "index": 9,
+    "error": "Protocol error (DOM.describeNode): Session closed. Most likely the page has been closed."
+  }
+]

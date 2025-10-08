@@ -1,0 +1,27 @@
+{
+  "name": "bw-school-scraper",
+  "version": "1.0.0",
+  "description": "Baden-Württemberg school finder scraper using Puppeteer",
+  "main": "bw-school-scraper.js",
+  "scripts": {
+    "start": "node bw-school-scraper.js",
+    "scrape": "node bw-school-scraper.js",
+    "scrape-all": "node -e \"const {BWSchoolScraper} = require('./bw-school-scraper'); (async () => { const s = new BWSchoolScraper({maxSchools: null, headless: true}); await s.scrape(); await s.saveResults(); })()\"",
+    "test": "node -e \"const {BWSchoolScraper} = require('./bw-school-scraper'); (async () => { const s = new BWSchoolScraper({maxSchools: 5, headless: false}); await s.scrape(); await s.saveResults(); })()\""
+  },
+  "keywords": [
+    "scraper",
+    "puppeteer",
+    "web-scraping",
+    "schools",
+    "baden-württemberg"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "puppeteer": "^24.23.0"
+  },
+  "engines": {
+    "node": ">=14.0.0"
+  }
+}

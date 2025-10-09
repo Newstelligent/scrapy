@@ -7,7 +7,10 @@
     "start": "node bw-school-scraper.js",
     "scrape": "node bw-school-scraper.js",
     "scrape-all": "node -e \"const {BWSchoolScraper} = require('./bw-school-scraper'); (async () => { const s = new BWSchoolScraper({maxSchools: null, headless: true}); await s.scrape(); await s.saveResults(); })()\"",
-    "test": "node -e \"const {BWSchoolScraper} = require('./bw-school-scraper'); (async () => { const s = new BWSchoolScraper({maxSchools: 5, headless: false}); await s.scrape(); await s.saveResults(); })()\""
+    "test": "node -e \"const {BWSchoolScraper} = require('./bw-school-scraper'); (async () => { const s = new BWSchoolScraper({maxSchools: 5, headless: false}); await s.scrape(); await s.saveResults(); })()\"",
+    "resume": "node resume-ai-processing.js",
+    "fill-gaps": "node fill-missing-schools.js",
+    "regenerate-csv": "node regenerate-csv.js"
   },
   "keywords": [
     "scraper",

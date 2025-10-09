@@ -19,12 +19,19 @@ class BWSchoolScraper {
             maxSchools: options.maxSchools || null,
             headless: options.headless !== undefined ? options.headless : true,
             timeout: options.timeout || 30000,
-            waitBetweenClicks: options.waitBetweenClicks || 1500,
+            waitBetweenClicks: options.waitBetweenClicks || 750,
             outputDir: options.outputDir || './output',
             useAI: options.useAI !== undefined ? options.useAI : true,
             openaiApiKey: options.openaiApiKey || process.env.OPENAI_API_KEY,
             parallelAI: options.parallelAI !== undefined ? options.parallelAI : true,
             doubleCheckAI: options.doubleCheckAI !== undefined ? options.doubleCheckAI : true,
+            // School type selections (all enabled for testing)
+            schoolTypes: options.schoolTypes || {
+                gymnasien: true,
+                realschulen: true,
+                gemeinschaftsschulen: true,
+                werkrealschulen: true
+            },
             ...options
         };
         
@@ -163,7 +170,7 @@ class BWSchoolScraper {
                 
                 if (publicPrivateClicked) {
                     console.log('   ✅ Selected "Öffentlich und Privat"');
-                    await this.delay(800);
+                    await this.delay(400);
                 }
             } catch (e) {
                 console.log('   ⚠️  Error selecting radio:', e.message);
@@ -173,120 +180,117 @@ class BWSchoolScraper {
                 console.log('   ⚠️  Could not find "Öffentlich und Privat" radio button');
             }
 
-            // Step 2: Scroll and toggle "Gymnasien" checkbox
-            console.log('   🏫 Looking for "Gymnasien" toggle...');
+            // Step 2: Toggle school types based on configuration
+            console.log('   🏫 Selecting school types...');
             
-            let gymnasienClicked = false;
+            // Define school types to toggle
+            const schoolTypesToToggle = [
+                { name: 'Gymnasien', enabled: this.config.schoolTypes.gymnasien },
+                { name: 'Realschulen', enabled: this.config.schoolTypes.realschulen },
+                { name: 'Gemeinschaftsschulen', enabled: this.config.schoolTypes.gemeinschaftsschulen },
+                { name: 'Werkrealschulen', enabled: this.config.schoolTypes.werkrealschulen }
+            ];
             
-            // First, scroll down to make sure Gymnasien is visible
-            try {
-                await page.evaluate(() => {
-                    const allText = Array.from(document.body.getElementsByTagName('*'));
-                    for (const el of allText) {
-                        if (el.textContent.trim() === 'Gymnasien' || 
-                            (el.textContent.includes('Gymnasien') && el.textContent.length < 30)) {
-                            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                            break;
-                        }
-                    }
-                });
-                console.log('   📜 Scrolled to Gymnasien');
-                await this.delay(1000);
-            } catch (e) {
-                console.log('   ⚠️  Could not scroll to Gymnasien');
-            }
-            
-            // Try to find and click the toggle - looking for PREVIOUS sibling checkbox
-            try {
-                gymnasienClicked = await page.evaluate(() => {
-                    // Strategy 1: Find text node with "Gymnasien" and look for previous sibling input
-                    const walker = document.createTreeWalker(
-                        document.body,
-                        NodeFilter.SHOW_TEXT,
-                        null
-                    );
-                    
-                    let node;
-                    while (node = walker.nextNode()) {
-                        if (node.textContent.trim() === 'Gymnasien') {
-                            // Found the text node, now look for checkbox
-                            let current = node.parentElement;
-                            
-                            // Check previous sibling
-                            if (current.previousElementSibling) {
-                                const input = current.previousElementSibling.querySelector('input[type="checkbox"]') ||
-                                             (current.previousElementSibling.tagName === 'INPUT' ? current.previousElementSibling : null);
-                                if (input) {
-                                    input.click();
-                                    return true;
-                                }
+            // Toggle each enabled school type
+            for (const schoolType of schoolTypesToToggle) {
+                if (!schoolType.enabled) {
+                    console.log(`   ⏭️  Skipping ${schoolType.name} (disabled in config)`);
+                    continue;
+                }
+                
+                console.log(`   🔘 Toggling "${schoolType.name}"...`);
+                
+                // Scroll to make school type visible
+                try {
+                    await page.evaluate((typeName) => {
+                        const allText = Array.from(document.body.getElementsByTagName('*'));
+                        for (const el of allText) {
+                            if (el.textContent.trim() === typeName || 
+                                (el.textContent.includes(typeName) && el.textContent.length < 50)) {
+                                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                break;
                             }
-                            
-                            // Check in parent's previous sibling
-                            const parent = current.parentElement;
-                            if (parent) {
-                                const prevSibling = parent.previousElementSibling;
-                                if (prevSibling) {
-                                    const input = prevSibling.querySelector('input[type="checkbox"]');
+                        }
+                    }, schoolType.name);
+                    await this.delay(400);
+                } catch (e) {
+                    console.log(`   ⚠️  Could not scroll to ${schoolType.name}`);
+                }
+                
+                // Try to find and click the toggle
+                try {
+                    const clicked = await page.evaluate((typeName) => {
+                        // Find text node with school type name
+                        const walker = document.createTreeWalker(
+                            document.body,
+                            NodeFilter.SHOW_TEXT,
+                            null
+                        );
+                        
+                        let node;
+                        while (node = walker.nextNode()) {
+                            if (node.textContent.trim() === typeName) {
+                                let current = node.parentElement;
+                                
+                                // Check previous sibling for checkbox
+                                if (current.previousElementSibling) {
+                                    const input = current.previousElementSibling.querySelector('input[type="checkbox"]') ||
+                                                 (current.previousElementSibling.tagName === 'INPUT' ? current.previousElementSibling : null);
+                                    if (input) {
+                                        input.click();
+                                        return true;
+                                    }
+                                }
+                                
+                                // Check in parent's previous sibling
+                                const parent = current.parentElement;
+                                if (parent && parent.previousElementSibling) {
+                                    const input = parent.previousElementSibling.querySelector('input[type="checkbox"]');
+                                    if (input) {
+                                        input.click();
+                                        return true;
+                                    }
+                                }
+                                
+                                // Check parent for checkbox
+                                if (current.parentElement) {
+                                    const input = current.parentElement.querySelector('input[type="checkbox"]');
                                     if (input) {
                                         input.click();
                                         return true;
                                     }
                                 }
                             }
-                            
-                            // Check all children of parent for input
-                            if (current.parentElement) {
-                                const input = current.parentElement.querySelector('input[type="checkbox"]');
-                                if (input) {
-                                    input.click();
-                                    return true;
-                                }
-                            }
-                        }
-                    }
-                    
-                    // Strategy 2: Find all checkboxes and check next sibling text
-                    const checkboxes = Array.from(document.querySelectorAll('input[type="checkbox"]'));
-                    for (const checkbox of checkboxes) {
-                        // Check next sibling
-                        let next = checkbox.nextElementSibling;
-                        if (next && next.textContent.includes('Gymnasien')) {
-                            checkbox.click();
-                            return true;
                         }
                         
-                        // Check parent's next sibling
-                        if (checkbox.parentElement && checkbox.parentElement.nextElementSibling) {
-                            const nextSibling = checkbox.parentElement.nextElementSibling;
-                            if (nextSibling.textContent.includes('Gymnasien') && nextSibling.textContent.length < 30) {
+                        // Fallback: Find checkboxes and match by text
+                        const checkboxes = Array.from(document.querySelectorAll('input[type="checkbox"]'));
+                        for (const checkbox of checkboxes) {
+                            const next = checkbox.nextElementSibling;
+                            if (next && next.textContent.includes(typeName)) {
+                                checkbox.click();
+                                return true;
+                            }
+                            
+                            const parent = checkbox.parentElement;
+                            if (parent && parent.textContent.includes(typeName) && parent.textContent.length < 100) {
                                 checkbox.click();
                                 return true;
                             }
                         }
                         
-                        // Check if checkbox is in same container as Gymnasien text
-                        const parent = checkbox.parentElement;
-                        if (parent && parent.textContent.includes('Gymnasien') && parent.textContent.length < 100) {
-                            checkbox.click();
-                            return true;
-                        }
-                    }
+                        return false;
+                    }, schoolType.name);
                     
-                    return false;
-                });
-                
-                if (gymnasienClicked) {
-                    console.log('   ✅ Successfully toggled "Gymnasien"!');
-                    await this.delay(1000);
+                    if (clicked) {
+                        console.log(`   ✅ Successfully toggled "${schoolType.name}"!`);
+                        await this.delay(400);
+                    } else {
+                        console.log(`   ⚠️  Could not find "${schoolType.name}" toggle`);
+                    }
+                } catch (e) {
+                    console.log(`   ⚠️  Error toggling ${schoolType.name}: ${e.message}`);
                 }
-            } catch (e) {
-                console.log('   ⚠️  Error toggling Gymnasien:', e.message);
-            }
-            
-            if (!gymnasienClicked) {
-                console.log('   ❌ Could not find "Gymnasien" toggle');
-                console.log('   💡 Please manually click the Gymnasien toggle if needed');
             }
 
             // Step 3: Click "Suchen" (Search) button
@@ -361,6 +365,14 @@ class BWSchoolScraper {
     async scrapeFromList(page) {
         console.log('📝 Trying right-side list view strategy...');
 
+        // Load existing raw data to detect resume point
+        const alreadyScraped = await this.loadExistingRawData();
+        
+        if (alreadyScraped.size > 0) {
+            console.log(`🔄 Resume mode: ${alreadyScraped.size} schools already scraped`);
+            console.log(`   Will skip duplicates and continue from where we stopped\n`);
+        }
+
         // Wait for the results to fully load
         await this.delay(2000);
 
@@ -408,13 +420,23 @@ class BWSchoolScraper {
             schoolItems.slice(0, this.config.maxSchools) : 
             schoolItems;
             
-        console.log(`🎯 Processing ${itemsToProcess.length} schools from the list...`);
+        // Filter out already scraped schools
+        const itemsToScrape = itemsToProcess.filter(item => !alreadyScraped.has(item.text));
+        
+        if (itemsToScrape.length < itemsToProcess.length) {
+            const skipped = itemsToProcess.length - itemsToScrape.length;
+            console.log(`⏭️  Skipping ${skipped} already-scraped schools`);
+            console.log(`🎯 Resuming: Processing ${itemsToScrape.length} new schools from position ${skipped + 1}...\n`);
+        } else {
+            console.log(`🎯 Processing ${itemsToScrape.length} schools from the list...`);
+        }
 
         // Process each school by clicking on its text
-        for (let i = 0; i < itemsToProcess.length; i++) {
+        for (let i = 0; i < itemsToScrape.length; i++) {
             try {
-                const school = itemsToProcess[i];
-                console.log(`\n🏫 Processing school ${i + 1}/${itemsToProcess.length}: ${school.text.substring(0, 50)}...`);
+                const school = itemsToScrape[i];
+                const actualPosition = itemsToProcess.indexOf(school) + 1;
+                console.log(`\n🏫 Processing school ${actualPosition}/${itemsToProcess.length}: ${school.text.substring(0, 50)}...`);
                 
                 // Click the school item by finding it with its text
                 const clicked = await page.evaluate((schoolText) => {
@@ -437,7 +459,7 @@ class BWSchoolScraper {
                 }
                 
                 // Wait for detail view to load
-                await this.delay(1500);
+                await this.delay(750);
                 
                 // Extract school data
                 const schoolData = await this.extractSchoolData(page);
@@ -447,7 +469,11 @@ class BWSchoolScraper {
                     schoolData.scrapedAt = new Date().toISOString();
                     schoolData.listPosition = i + 1; // Track position in list for consistency
                     this.schools.push(schoolData);
-                    console.log(`   ✓ ${schoolData.name || 'School extracted'}`);
+                    
+                    // IMMEDIATELY save raw data to prevent data loss
+                    await this.saveRawDataIncremental(schoolData);
+                    
+                    console.log(`   ✓ ${schoolData.name || 'School extracted'} (raw data saved)`);
                 } else {
                     console.log(`   ⚠️  No data extracted`);
                 }
@@ -628,11 +654,23 @@ class BWSchoolScraper {
         // Process queue in background
         (async () => {
             const parsedSchools = [];
+            let processedCount = 0;
             
             // First pass: Parse all schools individually
-            while (this.rawDataQueue.length > 0 || this.schools.some(s => s.status === 'ai_pending')) {
+            // Keep going until queue is empty AND all schools are processed
+            while (true) {
                 const item = this.rawDataQueue.shift();
+                
                 if (!item) {
+                    // No items in queue - check if there are pending schools
+                    const pendingCount = this.schools.filter(s => s.status === 'ai_pending').length;
+                    
+                    if (pendingCount === 0) {
+                        // All schools processed - exit loop
+                        break;
+                    }
+                    
+                    // Wait for more items to be queued
                     await this.delay(500);
                     continue;
                 }
@@ -648,7 +686,8 @@ class BWSchoolScraper {
                         school.aiParsed = true;
                         school.status = 'ai_parsed';
                         
-                        console.log(`   🤖 AI parsed: ${parsed.name || 'School'}`);
+                        processedCount++;
+                        console.log(`   🤖 AI parsed (${processedCount}): ${parsed.name || 'School'}`);
                         
                         // Add to batch for email validation
                         if (this.config.doubleCheckAI) {
@@ -657,14 +696,19 @@ class BWSchoolScraper {
                     }
                 } catch (error) {
                     console.log(`   ❌ AI worker error: ${error.message}`);
+                    this.errors.push({ type: 'AI_PARSE_ERROR', error: error.message });
                 }
             }
             
+            console.log(`\n✅ AI parsing complete: ${processedCount} schools processed\n`);
+            
             // Second pass: Batch email validation (10 at a time)
             if (this.config.doubleCheckAI && parsedSchools.length > 0) {
-                console.log(`\n📧 Starting batch email validation (${parsedSchools.length} schools)...\n`);
+                console.log(`📧 Starting batch email validation (${parsedSchools.length} schools)...\n`);
                 
                 const batchSize = 10;
+                let validatedCount = 0;
+                
                 for (let i = 0; i < parsedSchools.length; i += batchSize) {
                     const batch = parsedSchools.slice(i, i + batchSize);
                     console.log(`   🔍 Validating emails for batch ${Math.floor(i / batchSize) + 1} (${batch.length} schools)...`);
@@ -677,6 +721,7 @@ class BWSchoolScraper {
                             const validation = validations[idx];
                             item.school.validation = validation;
                             item.school.aiValidated = true;
+                            validatedCount++;
                             
                             // Show validation results in terminal
                             const emailStatus = validation.emailValidation.isValid ? '✅' : '⚠️';
@@ -688,14 +733,26 @@ class BWSchoolScraper {
                         });
                     } catch (error) {
                         console.log(`   ❌ Batch validation error: ${error.message}`);
+                        this.errors.push({ type: 'EMAIL_VALIDATION_ERROR', error: error.message });
                     }
                 }
                 
-                console.log(`\n✅ Email validation complete for all ${parsedSchools.length} schools\n`);
+                console.log(`\n✅ Email validation complete: ${validatedCount} schools validated\n`);
+            }
+            
+            // Check for any schools that weren't processed
+            const unprocessed = this.schools.filter(s => !s.aiParsed || s.aiParsed === 'pending');
+            if (unprocessed.length > 0) {
+                console.log(`⚠️  Warning: ${unprocessed.length} schools were not processed by AI`);
+                this.errors.push({ 
+                    type: 'UNPROCESSED_SCHOOLS', 
+                    count: unprocessed.length,
+                    details: 'Some schools did not get AI parsing - check queue timing'
+                });
             }
             
             this.aiWorkerActive = false;
-            console.log('⚡ AI worker finished processing all schools\n');
+            console.log('⚡ AI worker finished\n');
         })();
     }
 
@@ -942,7 +999,7 @@ Return validation results for ALL ${emailData.length} schools in the "validation
     }
 
     /**
-     * Save results to files
+     * Save results to files (with append mode support)
      */
     async saveResults() {
         console.log('\n💾 Saving results...');
@@ -953,6 +1010,42 @@ Return validation results for ALL ${emailData.length} schools in the "validation
             while (this.aiWorkerActive) {
                 await this.delay(500);
             }
+        }
+        
+        // Load existing data if in append mode
+        let existingSchools = [];
+        if (this.config.appendMode) {
+            try {
+                const jsonPath = path.join(this.config.outputDir, 'schools.json');
+                const existingData = await fs.readFile(jsonPath, 'utf8');
+                existingSchools = JSON.parse(existingData);
+                console.log(`📂 Loaded ${existingSchools.length} existing schools from previous runs`);
+            } catch (e) {
+                console.log('📄 No existing data found - starting fresh');
+            }
+        }
+        
+        // Merge new schools with existing ones (remove duplicates by name)
+        let allSchools = [...existingSchools, ...this.schools];
+        
+        // Remove duplicates, keeping the newest version
+        const uniqueSchools = [];
+        const seenNamesForMerge = new Set();
+        
+        // Process in reverse so newer entries take precedence
+        for (let i = allSchools.length - 1; i >= 0; i--) {
+            const school = allSchools[i];
+            if (school.name && !seenNamesForMerge.has(school.name)) {
+                uniqueSchools.unshift(school);
+                seenNamesForMerge.add(school.name);
+            }
+        }
+        
+        // Update schools array to the merged unique set
+        this.schools = uniqueSchools;
+        
+        if (this.config.appendMode && existingSchools.length > 0) {
+            console.log(`✅ Merged data: ${existingSchools.length} existing + ${this.schools.length - existingSchools.length} new = ${this.schools.length} total`);
         }
         
         // Verification: Check for duplicates and order consistency
@@ -1165,11 +1258,114 @@ Return validation results for ALL ${emailData.length} schools in the "validation
     }
 
     /**
+     * Save raw data incrementally to prevent data loss
+     * Saves immediately after scraping, before AI processing
+     */
+    async saveRawDataIncremental(schoolData) {
+        try {
+            // Create output directory
+            await fs.mkdir(this.config.outputDir, { recursive: true });
+            
+            // Save to raw data file (append mode)
+            const rawDataPath = path.join(this.config.outputDir, 'raw-data.jsonl');
+            
+            // Append as JSONL (one JSON object per line)
+            const jsonLine = JSON.stringify(schoolData) + '\n';
+            await fs.appendFile(rawDataPath, jsonLine, 'utf8');
+        } catch (error) {
+            console.log(`   ⚠️  Failed to save raw data: ${error.message}`);
+        }
+    }
+
+    /**
+     * Load existing raw data to detect already-scraped schools
+     * Returns a Set of school list item texts that have been scraped
+     */
+    async loadExistingRawData() {
+        const scrapedSchools = new Set();
+        
+        try {
+            const rawDataPath = path.join(this.config.outputDir, 'raw-data.jsonl');
+            const data = await fs.readFile(rawDataPath, 'utf8');
+            
+            // Parse JSONL (one JSON per line)
+            const lines = data.split('\n').filter(line => line.trim());
+            
+            lines.forEach(line => {
+                try {
+                    const school = JSON.parse(line);
+                    // Extract school identifier from raw text
+                    // Raw text starts with: "School Name + Location (Hauptstelle/Außenstelle)"
+                    // This matches the list item text exactly
+                    if (school.rawText) {
+                        const match = school.rawText.match(/^([^]+?)(Hauptstelle|Außenstelle)/);
+                        if (match) {
+                            const identifier = match[0];
+                            scrapedSchools.add(identifier);
+                        }
+                    }
+                } catch (e) {
+                    // Skip invalid lines
+                }
+            });
+        } catch (e) {
+            // No existing data - return empty set
+        }
+        
+        return scrapedSchools;
+    }
+
+    /**
      * Delay helper
      */
     delay(ms) {
         return new Promise(resolve => setTimeout(resolve, ms));
     }
+}
+
+/**
+ * Interactive prompt for school type selection
+ */
+async function promptSchoolTypes() {
+    const readline = require('readline').createInterface({
+        input: process.stdin,
+        output: process.stdout
+    });
+
+    const question = (query) => new Promise((resolve) => readline.question(query, resolve));
+
+    console.log('\n🏫 Select School Types to Scrape:');
+    console.log('='.repeat(70));
+    
+    const gymnasien = await question('Include Gymnasien? (y/n) [y]: ');
+    const realschulen = await question('Include Realschulen? (y/n) [n]: ');
+    const gemeinschaftsschulen = await question('Include Gemeinschaftsschulen? (y/n) [n]: ');
+    const werkrealschulen = await question('Include Werkrealschulen? (y/n) [n]: ');
+    
+    console.log('');
+    const maxSchools = await question('Max schools to scrape (press Enter for ALL): ');
+    
+    readline.close();
+
+    const selectedTypes = {
+        gymnasien: !gymnasien || gymnasien.toLowerCase() === 'y',
+        realschulen: realschulen.toLowerCase() === 'y',
+        gemeinschaftsschulen: gemeinschaftsschulen.toLowerCase() === 'y',
+        werkrealschulen: werkrealschulen.toLowerCase() === 'y'
+    };
+
+    console.log('\n✅ Configuration:');
+    console.log('   School Types:');
+    console.log(`      ${selectedTypes.gymnasien ? '✅' : '⏹️'} Gymnasien`);
+    console.log(`      ${selectedTypes.realschulen ? '✅' : '⏹️'} Realschulen`);
+    console.log(`      ${selectedTypes.gemeinschaftsschulen ? '✅' : '⏹️'} Gemeinschaftsschulen`);
+    console.log(`      ${selectedTypes.werkrealschulen ? '✅' : '⏹️'} Werkrealschulen`);
+    console.log(`   Max Schools: ${maxSchools || 'ALL'}\n`);
+
+    return {
+        schoolTypes: selectedTypes,
+        maxSchools: maxSchools ? parseInt(maxSchools) : null
+    };
 }
 
 /**
@@ -1180,10 +1376,15 @@ async function main() {
     console.log('  Baden-Württemberg School Finder Scraper');
     console.log('='.repeat(70));
 
+    // Interactive prompt for school type selection
+    const userConfig = await promptSchoolTypes();
+
     const scraper = new BWSchoolScraper({
-        maxSchools: 5,       // Set to null for ALL schools (testing with 5 for quick verification)
+        maxSchools: userConfig.maxSchools,
+        schoolTypes: userConfig.schoolTypes,
         headless: false,     // Set to true to run in background (can be minimized, doesn't need to be focused)
-        outputDir: './output'
+        outputDir: './output',
+        appendMode: true     // Append to existing data instead of overwriting
     });
 
     try {

@@ -10,7 +10,10 @@
     "test": "node -e \"const {BWSchoolScraper} = require('./bw-school-scraper'); (async () => { const s = new BWSchoolScraper({maxSchools: 5, headless: false}); await s.scrape(); await s.saveResults(); })()\"",
     "resume": "node resume-ai-processing.js",
     "fill-gaps": "node fill-missing-schools.js",
-    "regenerate-csv": "node regenerate-csv.js"
+    "regenerate-csv": "node regenerate-csv.js",
+    "irish": "node irish-school-scraper.js",
+    "irish-test": "node -e \"const {IrishSchoolScraper} = require('./irish-school-scraper'); (async () => { const s = new IrishSchoolScraper({maxSchools: 15, headless: false}); await s.scrape(); await s.saveResults(); })()\"",
+    "irish-all": "node -e \"const {IrishSchoolScraper} = require('./irish-school-scraper'); (async () => { const s = new IrishSchoolScraper({maxSchools: null, headless: true}); await s.scrape(); await s.saveResults(); })()\""
   },
   "keywords": [
     "scraper",
